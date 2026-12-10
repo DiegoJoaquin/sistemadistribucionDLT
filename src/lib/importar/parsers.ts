@@ -43,6 +43,33 @@ type Fila = Record<string, unknown>;
 /* Meta Business Suite — CSV (Instagram DLT y DBF)                     */
 /* ------------------------------------------------------------------ */
 
+/**
+ * De qué cuenta es el export de Meta.
+ *
+ * El archivo no trae solo publicaciones de su cuenta: trae también las
+ * colaboraciones en que figura como coautor, con el usuario del DUEÑO del
+ * post (el export de un rostro trae decenas de posts de @dltsports). Antes se
+ * tomaba el usuario de la primera fila, así que si el archivo empezaba con una
+ * colaboración, se cargaba entero en la cuenta equivocada.
+ *
+ * Lo que las distingue es el alcance: Meta lo entrega solo para las
+ * publicaciones de la cuenta desde la que se exportó; las colaboraciones
+ * vienen sin él. La cuenta del export es la que tiene más filas con alcance.
+ * Si ninguna lo trae, la que más filas tiene.
+ */
+function cuentaDelExport(data: Fila[], col: ReturnType<typeof columnasDe>): string | null {
+  const conAlcance = new Map<string, number>();
+  const todas = new Map<string, number>();
+  for (const f of data) {
+    const u = texto(col.valor(f, ...META.cuenta));
+    if (!u) continue;
+    todas.set(u, (todas.get(u) ?? 0) + 1);
+    if (num(col.valor(f, ...META.alcance)) !== null) conAlcance.set(u, (conAlcance.get(u) ?? 0) + 1);
+  }
+  const mayor = (m: Map<string, number>) => [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  return mayor(conAlcance) ?? mayor(todas);
+}
+
 export function leerMetaCSV(contenido: string): ResultadoImport {
   const sinBOM = contenido.replace(/^﻿/, "");
   const { data } = Papa.parse<Fila>(sinBOM, {
@@ -52,11 +79,7 @@ export function leerMetaCSV(contenido: string): ResultadoImport {
 
   const col = columnasDe(data);
 
-  const cuenta = texto(
-    data.find((f) => texto(col.valor(f, ...META.cuenta)))?.[
-      col.clave(...META.cuenta) ?? ""
-    ],
-  );
+  const cuenta = cuentaDelExport(data, col);
 
   if (!cuenta) {
     /*

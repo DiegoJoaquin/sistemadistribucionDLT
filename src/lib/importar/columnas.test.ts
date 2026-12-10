@@ -234,3 +234,28 @@ describe("leerMetaCSV con los dos idiomas", () => {
     expect(leerMetaCSV(csv(INGLES, [FILA])).advertencias).toEqual([]);
   });
 });
+
+describe("de qué cuenta es un export de Meta", () => {
+  // El export de un rostro trae también sus colaboraciones, con el usuario del
+  // dueño del post y sin alcance. Que la primera fila sea una de ellas no puede
+  // mandar el archivo entero a otra cuenta.
+  const iAlcance = CASTELLANO.indexOf("Alcance");
+  const de = (usuario: string, id: string, alcance: string) =>
+    FILA.map((c, i) => (i === 0 ? id : i === 2 ? usuario : i === iAlcance ? alcance : c));
+
+  it("es la cuenta cuyas publicaciones traen alcance, aunque las colaboraciones sean más", () => {
+    const r = leerMetaCSV(
+      csv(CASTELLANO, [
+        de("dltsports", "1", ""),
+        de("dltsports", "2", ""),
+        de("dltsports", "3", ""),
+        de("diegoaaaat", "4", "5000"),
+        de("diegoaaaat", "5", "7000"),
+      ]),
+    );
+    expect(r.cuenta).toBe("diegoaaaat");
+    expect(r.detectada.usuario).toBe("diegoaaaat");
+    // Las colaboraciones siguen contando para él, como en los informes.
+    expect(r.publicaciones).toHaveLength(5);
+  });
+});
