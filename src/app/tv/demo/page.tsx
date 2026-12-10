@@ -3,7 +3,7 @@ import { PantallaTV } from "@/componentes/tv/PantallaTV";
 import { semanaPorDefecto } from "@/lib/datos/tv";
 import { hoyISO, semanaDe } from "@/lib/dominio/formato";
 import { navegacionSemanas } from "@/lib/dominio/tv";
-import { tableroDemo } from "@/lib/dominio/tv-demo";
+import { anualDemo, tableroDemo } from "@/lib/dominio/tv-demo";
 
 /**
  * /tv/demo — la misma pantalla con datos inventados, para diseñarla sin
@@ -18,8 +18,9 @@ export default async function PaginaTVDemo(props: PageProps<"/tv/demo">) {
   return (
     <PantallaTV
       tablero={tableroDemo(semana)}
+      anual={anualDemo(semana)}
       navegacion={navegacionSemanas(semana, hoyISO())}
-      fija={Number.isInteger(d) && d >= 0 && d <= 3 ? d : null}
+      fija={Number.isInteger(d) && d >= 0 && d <= 4 ? d : null}
       demo
     />
   );

@@ -3,7 +3,17 @@ import "server-only";
 import { listarCuentas } from "@/lib/datos/consultas";
 import { supabaseServidor } from "@/lib/supabase/servidor";
 import { hoyISO, type Semana } from "@/lib/dominio/formato";
-import { armarTablero, type FilaTV, rangoDelTablero, type Tablero, ultimaSemanaCompleta } from "@/lib/dominio/tv";
+import {
+  armarEvolucionAnual,
+  armarTablero,
+  type EvolucionAnual,
+  type FilaAnual,
+  type FilaTV,
+  rangoAnual,
+  rangoDelTablero,
+  type Tablero,
+  ultimaSemanaCompleta,
+} from "@/lib/dominio/tv";
 
 /** La semana que muestra la pantalla si no se pide otra: la última completa. */
 export function semanaPorDefecto(hoy = hoyISO()): Semana {
@@ -76,9 +86,55 @@ function resumen(texto: string): string {
   return (h >>> 0).toString(36);
 }
 
-export async function tableroDeLaSemana(semana: Semana): Promise<Tablero> {
+/**
+ * Lo del año, solo de los rostros y solo tres columnas: un año entero de DLT
+ * serían miles de filas que el gráfico no usa.
+ */
+async function filasAnualesDeRostros(desde: string, hasta: string, ids: string[]): Promise<FilaAnual[]> {
+  if (ids.length === 0) return [];
+  const supabase = await supabaseServidor();
+  const todas: FilaAnual[] = [];
+  const TANDA = 1000;
+  for (let inicio = 0; inicio < 100_000; inicio += TANDA) {
+    const { data, error } = await supabase
+      .from("registros")
+      .select("id, fecha, cuenta_id, publicaciones, visualizaciones")
+      .in("cuenta_id", ids)
+      .gte("fecha", desde)
+      .lte("fecha", hasta)
+      .order("id", { ascending: true })
+      .range(inicio, inicio + TANDA - 1);
+    if (error) throw new Error(`No pude leer los registros del año: ${error.message}`);
+    const tanda = (data ?? []) as { fecha: string; cuenta_id: string; publicaciones: number; visualizaciones: number | null }[];
+    for (const r of tanda) {
+      todas.push({ fecha: r.fecha, cuentaId: r.cuenta_id, publicaciones: r.publicaciones, visualizaciones: r.visualizaciones });
+    }
+    if (tanda.length < TANDA) break;
+  }
+  return todas;
+}
+
+/** Todo lo que muestra la pantalla: la semana y el año de los rostros. */
+export async function pantallaDeLaSemana(semana: Semana): Promise<{ tablero: Tablero; anual: EvolucionAnual }> {
+  const cuentas = (await listarCuentas()).filter((c) => c.activa);
+  const rostros = cuentas.filter((c) => c.es_influencer).map((c) => c.id);
+  const anio = rangoAnual(semana);
+  const [tablero, filasAnio] = await Promise.all([
+    tableroDeLaSemana(semana, cuentas),
+    filasAnualesDeRostros(anio.desde, anio.hasta, rostros),
+  ]);
+  return { tablero, anual: armarEvolucionAnual(filasAnio, cuentas, semana) };
+}
+
+export async function tableroDeLaSemana(
+  semana: Semana,
+  cuentasYaLeidas?: Awaited<ReturnType<typeof listarCuentas>>,
+): Promise<Tablero> {
   const { desde, hasta } = rangoDelTablero(semana);
-  const [registros, cuentas] = await Promise.all([registrosDelRango(desde, hasta), listarCuentas()]);
+  const [registros, cuentas] = await Promise.all([
+    registrosDelRango(desde, hasta),
+    cuentasYaLeidas ?? listarCuentas(),
+  ]);
 
   // Una cuenta desactivada no compite: ya no publica para DLT.
   const activas = cuentas.filter((c) => c.activa);

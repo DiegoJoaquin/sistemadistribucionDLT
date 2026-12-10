@@ -7,6 +7,7 @@ import { fotoDeRostro } from "@/lib/dominio/rostros";
 import {
   type CuentaTV,
   type Destacada,
+  type EvolucionAnual,
   type MetricaTV,
   NOMBRE_METRICA,
   type NavegacionSemanas,
@@ -324,6 +325,171 @@ function DiapoRanking({ t, activa }: { t: Tablero; activa: boolean }) {
   );
 }
 
+/* ------------------------------------------------------------------ */
+/* El año de los rostros                                               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Un color por rostro, siempre el mismo. Probada sobre el azul DLT: los cinco
+ * primeros se distinguen entre sí también con daltonismo. Desde el sexto ya no
+ * alcanza el color solo, pero cada línea termina en la foto y el nombre.
+ */
+const PALETA_ROSTROS = ["#4cc9f0", "#ff9a3c", "#ff5c8a", "#f4f1a0", "#a78bfa", "#3ddc97", "#9aa8ff", "#ffc2e0"];
+const colorDe = (i: number) => PALETA_ROSTROS[i % PALETA_ROSTROS.length];
+
+/** El último mes en que publicó. A mano y no con findLastIndex: el navegador de algunas teles es viejo. */
+function ultimoMesConDato(puestos: (number | null)[]): number {
+  for (let m = puestos.length - 1; m >= 0; m--) if (puestos[m] !== null) return m;
+  return -1;
+}
+
+// El gráfico se dibuja en estas unidades y el SVG lo escala a la pantalla.
+const ANCHO = 1800;
+const ALTO = 640;
+const MARGEN = { izq: 90, der: 250, arriba: 50, abajo: 80 };
+
+function DiapoAnual({ anual, activa }: { anual: EvolucionAnual; activa: boolean }) {
+  const { meses, series, puestos } = anual;
+  if (series.length === 0) {
+    return <Vacio texto="Todavía no hay publicaciones de los rostros en el último año. Cuando se suban sus exportaciones, el gráfico se arma solo." />;
+  }
+
+  const filas = Math.max(puestos, 2);
+  const x = (m: number) => MARGEN.izq + (m * (ANCHO - MARGEN.izq - MARGEN.der)) / (meses.length - 1);
+  const y = (p: number) => MARGEN.arriba + ((p - 1) * (ALTO - MARGEN.arriba - MARGEN.abajo)) / (filas - 1);
+
+  /*
+   * La línea se corta en los meses sin publicar: unir por encima del hueco
+   * diría que estuvo en un puesto que no tuvo. Entre dos meses seguidos va una
+   * curva con tangentes horizontales, la forma clásica de un gráfico de
+   * posiciones: se lee quién adelantó a quién.
+   */
+  const tramos = (puestosSerie: (number | null)[]) => {
+    const d: string[] = [];
+    for (let m = 0; m < puestosSerie.length; m++) {
+      const p = puestosSerie[m];
+      if (p === null) continue;
+      const anterior = m > 0 ? puestosSerie[m - 1] : null;
+      if (anterior === null) {
+        d.push(`M ${x(m)} ${y(p)}`);
+      } else {
+        const medio = (x(m - 1) + x(m)) / 2;
+        d.push(`C ${medio} ${y(anterior)} ${medio} ${y(p)} ${x(m)} ${y(p)}`);
+      }
+    }
+    return d.join(" ");
+  };
+
+  // El último mes con datos de alguien: el mes en curso puede estar todavía vacío.
+  const mesFinal = Math.max(...series.map((s) => ultimoMesConDato(s.puestos)));
+  // Para la leyenda: cada uno con su puesto del último mes en que publicó.
+  const enOrden = [...series]
+    .map((s) => {
+      const m = ultimoMesConDato(s.puestos);
+      return { s, m, p: s.puestos[m]! };
+    })
+    .sort((a, b) => (b.m === a.m ? a.p - b.p : b.m - a.m));
+
+  return (
+    <div className="tv-anual tv-tarjeta">
+      <div className="tv-anual-leyenda">
+        {enOrden.map(({ s, m, p }) => (
+          <div key={s.cuenta.id} className="tv-anual-quien">
+            <span className="tv-anual-muestra" style={{ background: colorDe(s.color) }} />
+            <Avatar cuenta={s.cuenta} chico style={{ "--medalla": colorDe(s.color) } as CSSProperties} />
+            <span className="tv-anual-nombre">{s.cuenta.nombre}</span>
+            <span className="tv-anual-puesto">
+              {p}º en {meses[m].mes}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      <svg className="tv-anual-grafico" viewBox={`0 0 ${ANCHO} ${ALTO}`} preserveAspectRatio="xMidYMid meet" role="img"
+        aria-label="Puesto de cada rostro, mes a mes, según visualizaciones">
+        <defs>
+          {series.map((s) => (
+            <clipPath key={s.cuenta.id} id={`tv-foto-${s.cuenta.id}`}>
+              <circle r={34} />
+            </clipPath>
+          ))}
+        </defs>
+
+        {/* Una guía por puesto, y el número a la izquierda. */}
+        {Array.from({ length: filas }, (_, i) => i + 1).map((p) => (
+          <g key={p}>
+            <line x1={MARGEN.izq} x2={ANCHO - MARGEN.der} y1={y(p)} y2={y(p)} className="tv-anual-guia" />
+            <text x={MARGEN.izq - 40} y={y(p)} className="tv-anual-eje" textAnchor="end" dominantBaseline="central">
+              {p}º
+            </text>
+          </g>
+        ))}
+
+        {/* Los meses, con el año bajo el primero y bajo cada enero. */}
+        {meses.map((mes, m) => (
+          <g key={mes.clave}>
+            <text x={x(m)} y={ALTO - MARGEN.abajo + 46} textAnchor="middle" className="tv-anual-eje" data-actual={m === mesFinal}>
+              {mes.mes}
+            </text>
+            {(m === 0 || mes.mes === "ene") && (
+              <text x={x(m)} y={ALTO - MARGEN.abajo + 76} textAnchor="middle" className="tv-anual-anio">
+                {mes.anio}
+              </text>
+            )}
+          </g>
+        ))}
+
+        {series.map((s) => (
+          <path
+            key={s.cuenta.id}
+            d={tramos(s.puestos)}
+            className="tv-anual-linea"
+            stroke={colorDe(s.color)}
+            pathLength={1}
+            style={{ strokeDashoffset: activa ? 0 : 1 }}
+          />
+        ))}
+
+        {series.map((s) =>
+          s.puestos.map((p, m) =>
+            p === null ? null : (
+              <circle key={`${s.cuenta.id}-${m}`} cx={x(m)} cy={y(p)} r={9} fill={colorDe(s.color)} className="tv-anual-punto" />
+            ),
+          ),
+        )}
+
+        {/* Al final de cada línea, la foto: es lo que se reconoce desde lejos. */}
+        {series.map((s) => {
+          const m = ultimoMesConDato(s.puestos);
+          const p = s.puestos[m]!;
+          const foto = fotoDeRostro(s.cuenta.usuario);
+          return (
+            <g key={s.cuenta.id} transform={`translate(${x(m)} ${y(p)})`} className="tv-anual-final">
+              <circle r={40} fill={colorDe(s.color)} />
+              {foto ? (
+                <image href={foto} x={-34} y={-34} width={68} height={68} clipPath={`url(#tv-foto-${s.cuenta.id})`} preserveAspectRatio="xMidYMid slice" />
+              ) : (
+                <>
+                  <circle r={34} className="tv-anual-sin-foto" />
+                  <text textAnchor="middle" dominantBaseline="central" className="tv-anual-iniciales">
+                    {iniciales(s.cuenta.nombre)}
+                  </text>
+                </>
+              )}
+              {/* El nombre va solo al final del gráfico: a mitad de camino se montaría sobre otras líneas. */}
+              {m === mesFinal && (
+                <text x={56} textAnchor="start" dominantBaseline="central" className="tv-anual-rotulo">
+                  {s.cuenta.nombre}
+                </text>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
 function Ganador({ metrica, puestos }: { metrica: MetricaTV; puestos: PuestoRanking[] }) {
   const [primero, ...resto] = puestos;
   return (
@@ -484,6 +650,7 @@ function alternarPantallaCompleta() {
 
 export function PantallaTV({
   tablero: t,
+  anual,
   segundos = 20,
   fija = null,
   demo = false,
@@ -491,6 +658,8 @@ export function PantallaTV({
   version = null,
 }: {
   tablero: Tablero;
+  /** El puesto de cada rostro, mes a mes, del último año. */
+  anual: EvolucionAnual;
   /** Semanas a las que se puede ir desde esta. */
   navegacion: NavegacionSemanas;
   /** Huella de los datos con que se armó la pantalla: si cambia, hay algo nuevo. */
@@ -507,6 +676,7 @@ export function PantallaTV({
   const diapos: Diapo[] = [
     { id: "dlt", pestana: "DLT", titulo: "La semana de DLT", bajada: "Todas las cuentas de DLT, contra una semana normal" },
     { id: "ranking", pestana: "Ranking", titulo: "Ranking de rostros", bajada: "Visualizaciones de la semana · flecha: puestos ganados o perdidos" },
+    { id: "anual", pestana: "El año", titulo: "El año de los rostros", bajada: "Puesto de cada mes según visualizaciones · un hueco es un mes sin publicar" },
     { id: "ganadores", pestana: "Ganadores", titulo: "Los ganadores de la semana", bajada: "Rostros, métrica por métrica" },
     { id: "top", pestana: "Lo más visto", titulo: "Lo más visto de la semana", bajada: "Las publicaciones con más visualizaciones" },
   ];
@@ -709,6 +879,7 @@ export function PantallaTV({
               </div>
               {d.id === "dlt" && <DiapoDLT t={t} activa={activa} />}
               {d.id === "ranking" && <DiapoRanking t={t} activa={activa} />}
+              {d.id === "anual" && <DiapoAnual anual={anual} activa={activa} />}
               {d.id === "ganadores" && <DiapoGanadores t={t} />}
               {d.id === "top" && <DiapoMasVisto t={t} />}
             </section>

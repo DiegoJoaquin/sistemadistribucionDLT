@@ -436,3 +436,115 @@ export function navegacionSemanas(semana: Semana, hoy: string): NavegacionSemana
     enCurso: semana.desde >= actual.desde,
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* El año de los rostros: el puesto de cada uno, mes a mes             */
+/* ------------------------------------------------------------------ */
+
+/** Cuántos meses muestra el gráfico del año. */
+export const MESES_DEL_ANIO = 12;
+
+const MES_CORTO = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+
+/** Lo mínimo para el gráfico del año: de cada registro, cuándo, de quién y cuánto se vio. */
+export type FilaAnual = Pick<FilaTV, "fecha" | "cuentaId" | "publicaciones" | "visualizaciones">;
+
+export interface SerieAnual {
+  cuenta: CuentaTV;
+  /**
+   * Su color, como índice de la paleta. Va por la CUENTA y no por el puesto:
+   * Pedro es siempre del mismo color aunque un mes gane y otro quede último.
+   */
+  color: number;
+  /** Su puesto en cada mes (1 es el primero), o null si ese mes no publicó. */
+  puestos: (number | null)[];
+  /** Sus visualizaciones de cada mes, o null si no publicó. */
+  valores: (number | null)[];
+}
+
+export interface EvolucionAnual {
+  meses: { clave: string; mes: string; anio: string }[];
+  series: SerieAnual[];
+  /** El peor puesto que aparece: cuántas filas tiene el gráfico. */
+  puestos: number;
+}
+
+/** Los meses del gráfico ("YYYY-MM"), del más antiguo al de la semana que se muestra. */
+export function mesesDelAnio(hasta: string, cantidad = MESES_DEL_ANIO): string[] {
+  let anio = Number(hasta.slice(0, 4));
+  let mes = Number(hasta.slice(5, 7));
+  const meses: string[] = [];
+  for (let i = 0; i < cantidad; i++) {
+    meses.unshift(`${anio}-${String(mes).padStart(2, "0")}`);
+    mes -= 1;
+    if (mes === 0) {
+      mes = 12;
+      anio -= 1;
+    }
+  }
+  return meses;
+}
+
+/** Del primer día del primer mes al domingo de la semana que se muestra. */
+export function rangoAnual(semana: Semana): { desde: string; hasta: string } {
+  return { desde: `${mesesDelAnio(semana.hasta)[0]}-01`, hasta: semana.hasta };
+}
+
+/**
+ * El puesto de cada rostro en cada mes, por visualizaciones.
+ *
+ * Compiten, como en el ranking de la semana, solo los que publicaron ese mes:
+ * un mes sin publicar es un hueco en su línea, no un último lugar. Quien no
+ * publicó en todo el año no aparece.
+ */
+export function armarEvolucionAnual(filas: FilaAnual[], cuentas: CuentaTV[], semana: Semana): EvolucionAnual {
+  const claves = mesesDelAnio(semana.hasta);
+  const indiceMes = new Map(claves.map((c, i) => [c, i]));
+
+  // El color se asigna por nombre entre todos los rostros: estable semana a semana.
+  const rostros = cuentas
+    .filter((c) => c.es_influencer)
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, "es") || a.id.localeCompare(b.id));
+  const esRostro = new Map(rostros.map((c, i) => [c.id, i]));
+
+  // vistas[cuenta][mes] y si publicó ese mes.
+  const vistas = new Map<string, number[]>();
+  const publico = new Map<string, boolean[]>();
+  for (const f of filas) {
+    if (!esRostro.has(f.cuentaId) || f.fecha > semana.hasta) continue;
+    const m = indiceMes.get(f.fecha.slice(0, 7));
+    if (m === undefined) continue;
+    if (!vistas.has(f.cuentaId)) {
+      vistas.set(f.cuentaId, Array(claves.length).fill(0));
+      publico.set(f.cuentaId, Array(claves.length).fill(false));
+    }
+    vistas.get(f.cuentaId)![m] += f.visualizaciones ?? 0;
+    if (f.publicaciones > 0) publico.get(f.cuentaId)![m] = true;
+  }
+
+  const series: SerieAnual[] = rostros
+    .filter((c) => publico.get(c.id)?.some(Boolean))
+    .map((cuenta) => ({
+      cuenta,
+      color: esRostro.get(cuenta.id)!,
+      puestos: Array(claves.length).fill(null),
+      valores: claves.map((_, m) => (publico.get(cuenta.id)![m] ? vistas.get(cuenta.id)![m] : null)),
+    }));
+
+  let peor = 0;
+  for (let m = 0; m < claves.length; m++) {
+    const compiten = series
+      .filter((s) => s.valores[m] !== null)
+      .sort((a, b) => b.valores[m]! - a.valores[m]! || a.cuenta.nombre.localeCompare(b.cuenta.nombre, "es"));
+    compiten.forEach((s, i) => {
+      s.puestos[m] = i + 1;
+    });
+    peor = Math.max(peor, compiten.length);
+  }
+
+  return {
+    meses: claves.map((c) => ({ clave: c, mes: MES_CORTO[Number(c.slice(5, 7)) - 1], anio: c.slice(0, 4) })),
+    series,
+    puestos: peor,
+  };
+}

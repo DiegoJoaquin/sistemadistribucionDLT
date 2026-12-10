@@ -6,7 +6,17 @@
  * debería poder confundir esta pantalla con números reales de una persona.
  */
 import { sumarDias, type Semana } from "./formato";
-import { armarTablero, type CuentaTV, type FilaTV, rangoDelTablero, type Tablero } from "./tv";
+import {
+  armarEvolucionAnual,
+  armarTablero,
+  type CuentaTV,
+  type EvolucionAnual,
+  type FilaAnual,
+  type FilaTV,
+  mesesDelAnio,
+  rangoDelTablero,
+  type Tablero,
+} from "./tv";
 
 /** Pseudoaleatorio con semilla: la demo se ve igual cada vez que se recarga. */
 function generador(semilla: number) {
@@ -81,4 +91,20 @@ export function tableroDemo(semana: Semana): Tablero {
     }
   }
   return armarTablero(filas, CUENTAS, semana);
+}
+
+/** Un año inventado de los rostros: cada uno con su escala y su racha, y meses sin publicar. */
+export function anualDemo(semana: Semana): EvolucionAnual {
+  const azar = generador(77);
+  const filas: FilaAnual[] = [];
+  const rostros = CUENTAS.filter((c) => c.es_influencer).slice(0, 5);
+  mesesDelAnio(semana.hasta).forEach((mes, m) => {
+    rostros.forEach((c, i) => {
+      if (azar() < 0.08) return; // a veces alguien no publica en todo el mes
+      const racha = 1 + Math.sin((m + i * 2.3) / 2.2) * 0.45;
+      const vis = ESCALA[c.id][0] * 4 * racha * (0.75 + azar() * 0.5);
+      filas.push({ fecha: `${mes}-15`, cuentaId: c.id, publicaciones: 1, visualizaciones: Math.round(vis) });
+    });
+  });
+  return armarEvolucionAnual(filas, CUENTAS, semana);
 }

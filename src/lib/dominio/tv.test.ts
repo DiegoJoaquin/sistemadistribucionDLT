@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { semanaDe, sumarDias } from "./formato";
-import { armarTablero, type CuentaTV, type FilaTV, navegacionSemanas, tituloLegible, variacion } from "./tv";
+import { armarEvolucionAnual, armarTablero, type CuentaTV, type FilaTV, navegacionSemanas, tituloLegible, variacion } from "./tv";
 import { fotoDeRostro } from "./rostros";
 
 const semana = semanaDe("2026-12-07"); // lunes 7 al domingo 13
@@ -127,5 +127,35 @@ describe("fotoDeRostro", () => {
     expect(fotoDeRostro("diegoaaaat")).toBe("/rostros/diegoaaaat.jpg");
     expect(fotoDeRostro("@otro")).toBeNull();
     expect(fotoDeRostro(null)).toBeNull();
+  });
+});
+
+describe("armarEvolucionAnual", () => {
+  const sem = semanaDe("2026-12-07");
+  const f = (cuentaId: string, fecha: string, vis: number) => ({ fecha, cuentaId, publicaciones: 1, visualizaciones: vis });
+
+  it("da el puesto de cada mes y deja hueco el mes en que no publicó", () => {
+    const t = armarEvolucionAnual(
+      [f("a", "2026-11-03", 100), f("b", "2026-11-05", 300), f("a", "2026-12-08", 500), f("dlt", "2026-12-08", 9999)],
+      cuentas,
+      sem,
+    );
+    expect(t.meses).toHaveLength(12);
+    expect(t.meses.at(-1)).toEqual({ clave: "2026-12", mes: "dic", anio: "2026" });
+    const a = t.series.find((s) => s.cuenta.id === "a")!;
+    const b = t.series.find((s) => s.cuenta.id === "b")!;
+    expect(a.puestos.slice(-2)).toEqual([2, 1]);
+    expect(b.puestos.slice(-2)).toEqual([1, null]);
+    // DLT no es rostro, y C no publicó en el año.
+    expect(t.series.map((s) => s.cuenta.id).sort()).toEqual(["a", "b"]);
+    expect(t.puestos).toBe(2);
+  });
+
+  it("el color sigue a la cuenta, no al puesto", () => {
+    const un = armarEvolucionAnual([f("a", "2026-12-08", 1), f("b", "2026-12-08", 2)], cuentas, sem);
+    const otro = armarEvolucionAnual([f("a", "2026-12-08", 2), f("b", "2026-12-08", 1)], cuentas, sem);
+    const color = (t: typeof un, id: string) => t.series.find((s) => s.cuenta.id === id)!.color;
+    expect(color(un, "a")).toBe(color(otro, "a"));
+    expect(color(un, "b")).toBe(color(otro, "b"));
   });
 });
