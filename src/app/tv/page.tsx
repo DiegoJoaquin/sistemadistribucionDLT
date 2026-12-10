@@ -1,5 +1,5 @@
 import { PantallaTV } from "@/componentes/tv/PantallaTV";
-import { semanaPorDefecto, tableroDeLaSemana } from "@/lib/datos/tv";
+import { huellaDeLosDatos, semanaPorDefecto, tableroDeLaSemana } from "@/lib/datos/tv";
 import { hoyISO, semanaDe } from "@/lib/dominio/formato";
 import { navegacionSemanas } from "@/lib/dominio/tv";
 import { exigirSesion } from "@/lib/supabase/servidor";
@@ -26,12 +26,13 @@ export default async function PaginaTV(props: PageProps<"/tv">) {
   const seg = Number(uno(sp.seg));
   const d = Number(uno(sp.d));
 
-  const tablero = await tableroDeLaSemana(semana);
+  const [tablero, version] = await Promise.all([tableroDeLaSemana(semana), huellaDeLosDatos()]);
 
   return (
     <PantallaTV
       tablero={tablero}
       navegacion={navegacionSemanas(semana, hoyISO())}
+      version={version}
       segundos={Number.isFinite(seg) && seg >= 5 ? seg : 20}
       fija={Number.isInteger(d) && d >= 0 && d <= 3 ? d : null}
     />

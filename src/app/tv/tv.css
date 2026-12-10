@@ -199,8 +199,65 @@
   }
 }
 
+.tv-derecha {
+  display: flex;
+  align-items: center;
+  gap: 1.6em;
+}
+
 .tv-reloj {
   text-align: right;
+}
+
+.tv-completa {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0.55em 1em;
+  font: inherit;
+  font-size: 0.9em;
+  font-weight: 600;
+  color: var(--tinta);
+  background: var(--vidrio-2);
+  border: 1px solid var(--filete);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 160ms ease, transform 100ms ease, opacity 300ms ease;
+}
+
+.tv-completa svg {
+  width: 1.2em;
+  height: 1.2em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tv-completa:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.tv-completa:active {
+  transform: scale(0.96);
+}
+
+/*
+ * Los controles se ven solo mientras alguien mueve el mouse o toca una tecla;
+ * en la tele, sola, la pantalla queda limpia.
+ */
+.tv-control {
+  transition: opacity 300ms ease, background 160ms ease, transform 100ms ease;
+}
+
+.tv[data-controles="false"] .tv-control {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tv[data-controles="false"] {
+  cursor: none;
 }
 
 .tv-hora {
@@ -232,17 +289,26 @@
   display: flex;
   flex-direction: column;
   gap: 1.4em;
+  /*
+   * Solo opacidad: es lo único que el navegador de una tele anima sin
+   * esfuerzo. Las diapositivas que no están se ocultan del todo al terminar el
+   * fundido (visibility), así no se siguen pintando por detrás.
+   */
   opacity: 0;
-  transform: scale(0.985) translateY(0.4em);
+  visibility: hidden;
+  contain: layout paint;
   transition:
-    opacity 700ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 900ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 600ms ease,
+    visibility 0s linear 600ms;
   pointer-events: none;
 }
 
 .tv-diapo[data-activa="true"] {
   opacity: 1;
-  transform: none;
+  visibility: visible;
+  transition:
+    opacity 600ms ease,
+    visibility 0s;
   pointer-events: auto;
 }
 
@@ -894,8 +960,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .tv-diapo {
-    transform: none !important;
-    transition: opacity 300ms ease;
+    transition:
+      opacity 300ms ease,
+      visibility 0s linear 300ms;
   }
   .tv-semana-barra,
   .tv-fila-barra,

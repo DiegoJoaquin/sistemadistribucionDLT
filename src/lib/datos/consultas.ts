@@ -971,14 +971,24 @@ export async function cuentasActivas(): Promise<CuentaRow[]> {
 
 /** Cuántas filas depende de cada cuenta, para avisar antes de desactivarla. */
 export async function usoDeCuentas(): Promise<Map<string, number>> {
+  /*
+   * Se cuenta en la base, una cuenta a la vez. Antes se traían las filas y se
+   * contaban acá, pero Supabase devuelve como mucho mil por respuesta: con más
+   * de mil registros en total, los conteos salían cortados y una cuenta con
+   * cientos de filas podía aparecer vacía.
+   */
   const supabase = await supabaseServidor();
-  const { data } = await supabase.from("registros").select("cuenta_id").limit(10_000);
-  const uso = new Map<string, number>();
-  for (const fila of (data ?? []) as { cuenta_id: string | null }[]) {
-    if (!fila.cuenta_id) continue;
-    uso.set(fila.cuenta_id, (uso.get(fila.cuenta_id) ?? 0) + 1);
-  }
-  return uso;
+  const { data: cuentas } = await supabase.from("cuentas").select("id");
+  const conteos = await Promise.all(
+    ((cuentas ?? []) as { id: string }[]).map(async ({ id }) => {
+      const { count } = await supabase
+        .from("registros")
+        .select("id", { count: "exact", head: true })
+        .eq("cuenta_id", id);
+      return [id, count ?? 0] as const;
+    }),
+  );
+  return new Map(conteos.filter(([, n]) => n > 0));
 }
 
 export async function lineaBasePorId(id: string): Promise<LineaBaseRow | null> {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type CSSProperties, useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { Red } from "@/lib/dominio/redes";
 import { fotoDeRostro } from "@/lib/dominio/rostros";
 import {
@@ -114,26 +114,33 @@ function IconoRed({ red }: { red: Red }) {
  * reducido aparece directo. Siempre termina en el valor exacto.
  */
 function Cifra({ valor, activa }: { valor: number | null; activa: boolean }) {
-  const [mostrado, setMostrado] = useState(valor);
+  const ref = useRef<HTMLSpanElement>(null);
 
+  /*
+   * La cuenta hacia arriba escribe el texto directo en el nodo: con React
+   * serían sesenta renders por segundo por cada cifra, y el navegador de una
+   * tele no da para tanto. React solo pinta el valor final.
+   */
   useEffect(() => {
-    if (!activa || valor === null) return;
-    // Con movimiento reducido, la cifra llega en el primer cuadro, sin contar.
-    const reducido = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const nodo = ref.current;
+    if (!activa || valor === null || !nodo) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const inicio = performance.now();
-    const duracion = reducido ? 1 : 1100;
+    const duracion = 900;
     let marco = 0;
     const paso = (t: number) => {
       const p = Math.min(1, (t - inicio) / duracion);
-      const suave = 1 - Math.pow(1 - p, 4);
-      setMostrado(valor * suave);
+      nodo.textContent = compacto(valor * (1 - Math.pow(1 - p, 4)));
       if (p < 1) marco = requestAnimationFrame(paso);
     };
     marco = requestAnimationFrame(paso);
-    return () => cancelAnimationFrame(marco);
+    return () => {
+      cancelAnimationFrame(marco);
+      nodo.textContent = compacto(valor);
+    };
   }, [activa, valor]);
 
-  return <>{compacto(mostrado)}</>;
+  return <span ref={ref}>{compacto(valor)}</span>;
 }
 
 function Movimiento({ m }: { m: number | null }) {
@@ -425,7 +432,55 @@ interface Diapo {
   bajada: string;
 }
 
-const RECARGA_MS = 10 * 60 * 1000;
+/** Cada cuánto se pregunta si se subió algo nuevo. Es una consulta mínima. */
+const REVISAR_MS = 30 * 1000;
+
+/** Recarga completa igual, por si algo se escapa de la revisión. */
+const RECARGA_MS = 15 * 60 * 1000;
+
+/** Sin mover el mouse por este tiempo, se esconden los controles. */
+const OCULTAR_CONTROLES_MS = 3000;
+
+/** El reloj va aparte: así, cada vez que cambia el minuto no se vuelve a pintar toda la pantalla. */
+function Reloj() {
+  const [ahora, setAhora] = useState<Date | null>(null);
+  useEffect(() => {
+    const tic = () => setAhora(new Date());
+    tic();
+    const id = setInterval(tic, 15_000);
+    return () => clearInterval(id);
+  }, []);
+  const hora = ahora
+    ? new Intl.DateTimeFormat("es-CL", { timeZone: "America/Santiago", hour: "2-digit", minute: "2-digit", hour12: false }).format(ahora)
+    : "";
+  const fecha = ahora
+    ? new Intl.DateTimeFormat("es-CL", { timeZone: "America/Santiago", weekday: "long", day: "numeric", month: "long" }).format(ahora)
+    : "";
+  return (
+    <div className="tv-reloj">
+      <div className="tv-hora">{hora}</div>
+      <div className="tv-fecha">{fecha}</div>
+    </div>
+  );
+}
+
+type ElementoConPrefijo = HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void };
+type DocumentoConPrefijo = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+};
+
+/** Pantalla completa, con el prefijo de Safari y de los navegadores de algunas teles. */
+function alternarPantallaCompleta() {
+  const doc = document as DocumentoConPrefijo;
+  const raiz = document.documentElement as ElementoConPrefijo;
+  const dentro = doc.fullscreenElement ?? doc.webkitFullscreenElement;
+  if (dentro) {
+    void (doc.exitFullscreen?.() ?? doc.webkitExitFullscreen?.());
+  } else {
+    void (raiz.requestFullscreen?.() ?? raiz.webkitRequestFullscreen?.());
+  }
+}
 
 export function PantallaTV({
   tablero: t,
@@ -433,10 +488,13 @@ export function PantallaTV({
   fija = null,
   demo = false,
   navegacion,
+  version = null,
 }: {
   tablero: Tablero;
   /** Semanas a las que se puede ir desde esta. */
   navegacion: NavegacionSemanas;
+  /** Huella de los datos con que se armó la pantalla: si cambia, hay algo nuevo. */
+  version?: string | null;
   /** Cuánto dura cada diapositiva en pantalla. */
   segundos?: number;
   /** Para dejar una sola diapositiva fija (?d=2). */
@@ -455,7 +513,8 @@ export function PantallaTV({
 
   const [actual, setActual] = useState(fija ?? 0);
   const [pausa, setPausa] = useState(false);
-  const [ahora, setAhora] = useState<Date | null>(null);
+  const [completa, setCompleta] = useState(false);
+  const raiz = useRef<HTMLDivElement>(null);
 
   // Rotación.
   useEffect(() => {
@@ -464,18 +523,75 @@ export function PantallaTV({
     return () => clearTimeout(id);
   }, [actual, pausa, fija, segundos, diapos.length]);
 
-  // Datos frescos cada diez minutos: la tele queda prendida todo el día.
+  /*
+   * Datos al día. Cada treinta segundos se pregunta por la huella de los datos
+   * (cuántos registros hay y cuándo cambió el último): es una consulta de una
+   * fila. Solo si cambió —porque alguien subió una exportación— se vuelve a
+   * armar la pantalla. Así lo nuevo aparece en menos de un minuto sin que la
+   * tele esté recalculando todo a cada rato.
+   */
+  useEffect(() => {
+    if (version === null) return;
+    let vivo = true;
+    const revisar = async () => {
+      try {
+        const r = await fetch("/tv/version", { cache: "no-store" });
+        if (!r.ok) return;
+        const { version: nueva } = (await r.json()) as { version?: string };
+        if (vivo && nueva && nueva !== version) router.refresh();
+      } catch {
+        // Sin red o la sesión venció: se intenta en la próxima vuelta.
+      }
+    };
+    const id = setInterval(revisar, REVISAR_MS);
+    return () => {
+      vivo = false;
+      clearInterval(id);
+    };
+  }, [version, router]);
+
   useEffect(() => {
     const id = setInterval(() => router.refresh(), RECARGA_MS);
     return () => clearInterval(id);
   }, [router]);
 
-  // Reloj. Se pinta recién en el navegador para no chocar con el render del servidor.
+  // Pantalla completa: el botón cambia según el estado real, también si se sale con Esc.
   useEffect(() => {
-    const tic = () => setAhora(new Date());
-    tic();
-    const id = setInterval(tic, 15_000);
-    return () => clearInterval(id);
+    const doc = document as DocumentoConPrefijo;
+    const sync = () => setCompleta(Boolean(doc.fullscreenElement ?? doc.webkitFullscreenElement));
+    sync();
+    document.addEventListener("fullscreenchange", sync);
+    document.addEventListener("webkitfullscreenchange", sync);
+    return () => {
+      document.removeEventListener("fullscreenchange", sync);
+      document.removeEventListener("webkitfullscreenchange", sync);
+    };
+  }, []);
+
+  /*
+   * Los controles (semana, pantalla completa) aparecen al mover el mouse y se
+   * van solos a los tres segundos: en la tele no tienen que verse. Se marca
+   * directo en el nodo para no volver a pintar la pantalla con cada movimiento.
+   */
+  useEffect(() => {
+    const nodo = raiz.current;
+    if (!nodo) return;
+    let id = 0;
+    const mover = () => {
+      nodo.dataset.controles = "true";
+      window.clearTimeout(id);
+      id = window.setTimeout(() => {
+        nodo.dataset.controles = "false";
+      }, OCULTAR_CONTROLES_MS);
+    };
+    mover();
+    window.addEventListener("pointermove", mover);
+    window.addEventListener("keydown", mover);
+    return () => {
+      window.clearTimeout(id);
+      window.removeEventListener("pointermove", mover);
+      window.removeEventListener("keydown", mover);
+    };
   }, []);
 
   // Cambiar de semana es cambiar ?semana= en la dirección: así un enlace
@@ -489,7 +605,7 @@ export function PantallaTV({
   };
 
   // Teclado, por si alguien lo maneja desde un notebook:
-  // ← → diapositivas · ↑ ↓ semanas · espacio pausa.
+  // ← → diapositivas · ↑ ↓ semanas · espacio pausa · F pantalla completa.
   useEffect(() => {
     const tecla = (e: KeyboardEvent) => {
       if (e.key === "ArrowRight") setActual((a) => (a + 1) % diapos.length);
@@ -497,20 +613,18 @@ export function PantallaTV({
       else if (e.key === "ArrowDown") irASemana(navegacion.anterior);
       else if (e.key === "ArrowUp") irASemana(navegacion.siguiente);
       else if (e.key === " ") setPausa((p) => !p);
+      else if (e.key === "f" || e.key === "F") alternarPantallaCompleta();
     };
     window.addEventListener("keydown", tecla);
     return () => window.removeEventListener("keydown", tecla);
   });
 
-  const hora = ahora
-    ? new Intl.DateTimeFormat("es-CL", { timeZone: "America/Santiago", hour: "2-digit", minute: "2-digit", hour12: false }).format(ahora)
-    : "";
-  const fecha = ahora
-    ? new Intl.DateTimeFormat("es-CL", { timeZone: "America/Santiago", weekday: "long", day: "numeric", month: "long" }).format(ahora)
-    : "";
-
   return (
-    <div className={`tv${pausa ? " tv-pausa" : ""}`} style={{ "--duracion": `${segundos}s` } as CSSProperties}>
+    <div
+      ref={raiz}
+      className={`tv${pausa ? " tv-pausa" : ""}`}
+      style={{ "--duracion": `${segundos}s` } as CSSProperties}
+    >
       <header className="tv-barra">
         <div className="tv-marca">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -520,7 +634,7 @@ export function PantallaTV({
             <div className="tv-semana-nav">
               <button
                 type="button"
-                className="tv-semana-boton"
+                className="tv-semana-boton tv-control"
                 onClick={() => irASemana(navegacion.anterior)}
                 aria-label="Semana anterior"
               >
@@ -532,7 +646,7 @@ export function PantallaTV({
               </span>
               <button
                 type="button"
-                className="tv-semana-boton"
+                className="tv-semana-boton tv-control"
                 onClick={() => irASemana(navegacion.siguiente)}
                 disabled={navegacion.siguiente === null}
                 aria-label="Semana siguiente"
@@ -540,7 +654,7 @@ export function PantallaTV({
                 ›
               </button>
               {!navegacion.esLaUltima && (
-                <button type="button" className="tv-semana-volver" onClick={() => irASemana(navegacion.ultima)}>
+                <button type="button" className="tv-semana-volver tv-control" onClick={() => irASemana(navegacion.ultima)}>
                   Volver a la última
                 </button>
               )}
@@ -564,9 +678,23 @@ export function PantallaTV({
           ))}
         </nav>
 
-        <div className="tv-reloj">
-          <div className="tv-hora">{hora}</div>
-          <div className="tv-fecha">{fecha}</div>
+        <div className="tv-derecha">
+          <button
+            type="button"
+            className="tv-completa tv-control"
+            onClick={alternarPantallaCompleta}
+            aria-label={completa ? "Salir de pantalla completa" : "Pantalla completa"}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              {completa ? (
+                <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+              ) : (
+                <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+              )}
+            </svg>
+            <span>{completa ? "Salir" : "Pantalla completa"}</span>
+          </button>
+          <Reloj />
         </div>
       </header>
 
