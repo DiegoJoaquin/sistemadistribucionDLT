@@ -1,0 +1,606 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { type CSSProperties, useEffect, useState } from "react";
+import type { Red } from "@/lib/dominio/redes";
+import { fotoDeRostro } from "@/lib/dominio/rostros";
+import {
+  type CuentaTV,
+  type Destacada,
+  type MetricaTV,
+  NOMBRE_METRICA,
+  type NavegacionSemanas,
+  type PuestoRanking,
+  type Tablero,
+} from "@/lib/dominio/tv";
+
+/* ------------------------------------------------------------------ */
+/* Formato para leer a distancia                                       */
+/* ------------------------------------------------------------------ */
+
+function miles(n: number): string {
+  return Math.round(n)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+
+/** 12,4 M · 845 mil · 8.432. Lo justo para leerlo desde lejos sin perder el orden de magnitud. */
+export function compacto(n: number | null): string {
+  if (n === null || !Number.isFinite(n)) return "—";
+  const a = Math.abs(n);
+  if (a >= 1_000_000) return `${(n / 1_000_000).toFixed(a >= 10_000_000 ? 1 : 2).replace(".", ",")} M`;
+  if (a >= 10_000) return `${miles(n / 1000)} mil`;
+  return miles(n);
+}
+
+function porcentaje(d: number): string {
+  const v = Math.abs(d * 100);
+  return `${v >= 10 ? Math.round(v) : v.toFixed(1).replace(".", ",")} %`;
+}
+
+const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+/** "30 de noviembre al 6 de diciembre", o "1 al 7 de diciembre". */
+function semanaCorta(desde: string, hasta: string): string {
+  const dia = (iso: string) => Number(iso.slice(8, 10));
+  const mes = (iso: string) => MESES[Number(iso.slice(5, 7)) - 1];
+  return mes(desde) === mes(hasta)
+    ? `${dia(desde)} al ${dia(hasta)} de ${mes(hasta)}`
+    : `${dia(desde)} de ${mes(desde)} al ${dia(hasta)} de ${mes(hasta)}`;
+}
+
+const SIGLA_RED: Record<Red, string> = {
+  Instagram: "IG",
+  TikTok: "TT",
+  YouTube: "YT",
+  "Twitter/X": "X",
+};
+
+function iniciales(nombre: string): string {
+  const partes = nombre.replace(/[^\p{L}\p{N}\s]/gu, "").trim().split(/\s+/);
+  return (partes.length > 1 ? partes[0][0] + partes[1][0] : partes[0].slice(0, 2)).toUpperCase();
+}
+
+/** La foto del rostro si la tenemos; si no, sus iniciales. */
+function Avatar({ cuenta, chico = false, style }: { cuenta: CuentaTV; chico?: boolean; style?: CSSProperties }) {
+  const foto = fotoDeRostro(cuenta.usuario);
+  return (
+    <div className="tv-avatar" data-chico={chico} style={style}>
+      {foto ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={foto} alt="" />
+      ) : (
+        <span>{iniciales(cuenta.nombre)}</span>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Piezas                                                              */
+/* ------------------------------------------------------------------ */
+
+function Flecha({ arriba }: { arriba: boolean }) {
+  return (
+    <svg viewBox="0 0 10 10" aria-hidden>
+      <path d={arriba ? "M5 1 9 8H1z" : "M5 9 1 2h8z"} fill="currentColor" />
+    </svg>
+  );
+}
+
+/** Variación contra lo normal. Bajo ±3 % se muestra como "en lo normal": no es una noticia. */
+function Delta({ valor, texto }: { valor: number | null; texto?: string }) {
+  if (valor === null) return <span className="tv-delta">Sin comparación</span>;
+  const signo = valor > 0.03 ? "sube" : valor < -0.03 ? "baja" : "igual";
+  return (
+    <span className="tv-delta" data-signo={signo}>
+      {signo !== "igual" && <Flecha arriba={signo === "sube"} />}
+      {signo === "igual" ? "En lo normal" : porcentaje(valor)}
+      {texto && signo !== "igual" && <span style={{ fontWeight: 500 }}>{texto}</span>}
+    </span>
+  );
+}
+
+function IconoRed({ red }: { red: Red }) {
+  return (
+    <span className="tv-red" title={red}>
+      {SIGLA_RED[red]}
+    </span>
+  );
+}
+
+/**
+ * Una cifra que cuenta hacia arriba al entrar la diapositiva. Con movimiento
+ * reducido aparece directo. Siempre termina en el valor exacto.
+ */
+function Cifra({ valor, activa }: { valor: number | null; activa: boolean }) {
+  const [mostrado, setMostrado] = useState(valor);
+
+  useEffect(() => {
+    if (!activa || valor === null) return;
+    // Con movimiento reducido, la cifra llega en el primer cuadro, sin contar.
+    const reducido = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const inicio = performance.now();
+    const duracion = reducido ? 1 : 1100;
+    let marco = 0;
+    const paso = (t: number) => {
+      const p = Math.min(1, (t - inicio) / duracion);
+      const suave = 1 - Math.pow(1 - p, 4);
+      setMostrado(valor * suave);
+      if (p < 1) marco = requestAnimationFrame(paso);
+    };
+    marco = requestAnimationFrame(paso);
+    return () => cancelAnimationFrame(marco);
+  }, [activa, valor]);
+
+  return <>{compacto(mostrado)}</>;
+}
+
+function Movimiento({ m }: { m: number | null }) {
+  if (m === null) return <span className="tv-mov" data-signo="igual" title="Nuevo en el ranking">•</span>;
+  if (m === 0) return <span className="tv-mov" data-signo="igual" title="Mismo puesto">=</span>;
+  return (
+    <span className="tv-mov" data-signo={m > 0 ? "sube" : "baja"} title={m > 0 ? `Subió ${m}` : `Bajó ${-m}`}>
+      {m > 0 ? "▲" : "▼"}
+      {Math.abs(m)}
+    </span>
+  );
+}
+
+function Vacio({ texto }: { texto: string }) {
+  return (
+    <div className="tv-vacio tv-tarjeta">
+      <p>{texto}</p>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Diapositivas                                                        */
+/* ------------------------------------------------------------------ */
+
+function DiapoDLT({ t, activa }: { t: Tablero; activa: boolean }) {
+  const { total, delta, serie, cuentas } = t.dlt;
+  if (total.publicaciones === 0) {
+    return <Vacio texto="Todavía no se suben las publicaciones de DLT de esta semana. Apenas se carguen las exportaciones, aparecen acá." />;
+  }
+  const max = Math.max(1, ...serie.map((v) => v ?? 0));
+  const etiqueta = (i: number) => {
+    const d = t.semanas[i].desde;
+    return `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
+  };
+
+  const metricas: { nombre: string; valor: number | null; delta: number | null }[] = [
+    { nombre: "Alcance", valor: total.alcance, delta: delta.alcance },
+    { nombre: "Interacciones", valor: total.interacciones, delta: delta.interacciones },
+    { nombre: "Me gusta", valor: total.meGusta, delta: delta.meGusta },
+    { nombre: "Comentarios", valor: total.comentarios, delta: delta.comentarios },
+  ];
+
+  return (
+    <div className="tv-dlt">
+      <section className="tv-heroe tv-tarjeta">
+        <div>
+          <div className="tv-rotulo">Visualizaciones de la semana</div>
+          <div className="tv-heroe-cifra">
+            <Cifra valor={total.visualizaciones} activa={activa} />
+          </div>
+          <div className="tv-heroe-pie">
+            <Delta valor={delta.visualizaciones} />
+            <span>
+              {delta.visualizaciones === null || Math.abs(delta.visualizaciones) <= 0.03
+                ? `${total.publicaciones} publicaciones`
+                : `${delta.visualizaciones > 0 ? "sobre" : "bajo"} una semana normal · ${total.publicaciones} publicaciones`}
+            </span>
+          </div>
+        </div>
+        <div className="tv-semanas" aria-label="Visualizaciones de las últimas semanas">
+          {serie.map((v, i) => (
+            <div key={t.semanas[i].desde} className="tv-semana-col" data-actual={i === serie.length - 1}>
+              <div className="tv-semana-caja">
+                <div
+                  className="tv-semana-barra"
+                  style={{
+                    height: `${Math.max(3, ((v ?? 0) / max) * 88)}%`,
+                    transform: `scaleY(${activa ? 1 : 0.2})`,
+                  }}
+                  title={compacto(v)}
+                />
+                {i === serie.length - 1 && (
+                  <span className="tv-semana-valor" style={{ bottom: `calc(${Math.max(3, ((v ?? 0) / max) * 88)}% + 0.35em)` }}>
+                    {compacto(v)}
+                  </span>
+                )}
+              </div>
+              <span className="tv-semana-etq">{etiqueta(i)}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="tv-metricas">
+        {metricas.map((m) => (
+          <div key={m.nombre} className="tv-metrica tv-tarjeta">
+            <div className="tv-rotulo">{m.nombre}</div>
+            <div className="tv-metrica-cifra">
+              <Cifra valor={m.valor} activa={activa} />
+            </div>
+            <Delta valor={m.delta} />
+          </div>
+        ))}
+      </section>
+
+      <section className="tv-cuentas">
+        {cuentas
+          .filter((c) => c.semana.publicaciones > 0)
+          .map((c) => (
+            <div key={c.cuenta.id} className="tv-cuenta tv-tarjeta">
+              <div className="tv-cuenta-nombre">
+                <IconoRed red={c.cuenta.red} />
+                {c.cuenta.nombre}
+              </div>
+              <div className="tv-cuenta-cifra">{compacto(c.semana.visualizaciones)}</div>
+              <Delta valor={c.delta.visualizaciones} />
+              <div className="tv-cuenta-sub">
+                {c.semana.publicaciones} {c.semana.publicaciones === 1 ? "publicación" : "publicaciones"}
+                {c.porPublicacion !== null && ` · ${compacto(c.porPublicacion)} por publicación`}
+              </div>
+            </div>
+          ))}
+      </section>
+    </div>
+  );
+}
+
+function Podio({ puestos, activa }: { puestos: PuestoRanking[]; activa: boolean }) {
+  // Orden visual clásico: segundo, primero, tercero.
+  const orden = [puestos[1], puestos[0], puestos[2]];
+  return (
+    <div className="tv-podio">
+      {orden.map((p, i) =>
+        p ? (
+          <div key={p.cuenta.id} className="tv-podio-lugar" data-puesto={p.puesto}>
+            <Avatar cuenta={p.cuenta} />
+            <div className="tv-podio-nombre">{p.cuenta.nombre}</div>
+            <div className="tv-podio-cifra">
+              <Cifra valor={p.valor} activa={activa} />
+            </div>
+            <Delta valor={p.delta} />
+            <div
+              className="tv-podio-pedestal"
+              style={{ transform: `scaleY(${activa ? 1 : 0.3})` }}
+            >
+              {p.puesto}
+            </div>
+          </div>
+        ) : (
+          <div key={`vacio-${i}`} />
+        ),
+      )}
+    </div>
+  );
+}
+
+function DiapoRanking({ t, activa }: { t: Tablero; activa: boolean }) {
+  const puestos = t.rostros.rankings.visualizaciones;
+  if (puestos.length === 0) {
+    return <Vacio texto="Esta semana todavía no hay publicaciones de los rostros cargadas. Cuando se suban sus exportaciones, el ranking se arma solo." />;
+  }
+  const max = puestos[0].valor || 1;
+  return (
+    <div className="tv-ranking">
+      <Podio puestos={puestos} activa={activa} />
+      <section className="tv-lista tv-tarjeta">
+        {puestos.slice(0, 9).map((p) => (
+          <div key={p.cuenta.id} className="tv-fila" data-podio={p.puesto <= 3}>
+            <span className="tv-fila-puesto">{p.puesto}</span>
+            <Movimiento m={p.movimiento} />
+            <Avatar cuenta={p.cuenta} chico />
+            <div className="tv-fila-nombre">
+              <strong>
+                {p.cuenta.nombre}{" "}
+                <span style={{ color: "var(--tinta-3)", fontWeight: 500 }}>
+                  · {p.publicaciones} {p.publicaciones === 1 ? "pub." : "pubs."}
+                </span>
+              </strong>
+              <div
+                className="tv-fila-barra"
+                style={{ width: `${(p.valor / max) * 100}%`, transform: `scaleX(${activa ? 1 : 0})` }}
+              />
+            </div>
+            <span className="tv-fila-cifra">{compacto(p.valor)}</span>
+            <Delta valor={p.delta} />
+          </div>
+        ))}
+      </section>
+    </div>
+  );
+}
+
+function Ganador({ metrica, puestos }: { metrica: MetricaTV; puestos: PuestoRanking[] }) {
+  const [primero, ...resto] = puestos;
+  return (
+    <div className="tv-ganador tv-tarjeta">
+      <div className="tv-rotulo">Más {NOMBRE_METRICA[metrica].toLowerCase()}</div>
+      {primero ? (
+        <>
+          <div className="tv-ganador-quien">
+            <Avatar cuenta={primero.cuenta} chico />
+            <div className="tv-ganador-nombre">{primero.cuenta.nombre}</div>
+          </div>
+          <div className="tv-ganador-cifra">{compacto(primero.valor)}</div>
+          <div>
+            <Delta valor={primero.delta} texto="vs su semana normal" />
+          </div>
+          <div className="tv-ganador-resto">
+            {resto.slice(0, 2).map((p) => (
+              <div key={p.cuenta.id}>
+                <span>
+                  {p.puesto}. {p.cuenta.nombre}
+                </span>
+                <span>{compacto(p.valor)}</span>
+              </div>
+            ))}
+          </div>
+        </>
+      ) : (
+        <div className="tv-ganador-texto">Sin datos esta semana.</div>
+      )}
+    </div>
+  );
+}
+
+function DiapoGanadores({ t }: { t: Tablero }) {
+  const { rankings, mejora } = t.rostros;
+  const crack = mejora[0];
+  return (
+    <div className="tv-ganadores">
+      <div className="tv-ganador tv-tarjeta" data-especial="true">
+        <div className="tv-rotulo">El que más se superó</div>
+        {crack && crack.valor > 0 ? (
+          <>
+            <Avatar cuenta={crack.cuenta} style={{ "--medalla": "var(--oro)" } as CSSProperties} />
+            <div className="tv-ganador-nombre">{crack.cuenta.nombre}</div>
+            <div className="tv-ganador-cifra">+{porcentaje(crack.valor)}</div>
+            <div className="tv-ganador-texto">
+              más visualizaciones que en una semana normal suya. Acá no gana el que tiene más seguidores: gana el que
+              mejoró más contra sí mismo.
+            </div>
+          </>
+        ) : (
+          <div className="tv-ganador-texto">
+            Esta semana nadie superó su propio promedio. La próxima se puede.
+          </div>
+        )}
+      </div>
+      <Ganador metrica="visualizaciones" puestos={rankings.visualizaciones} />
+      <Ganador metrica="meGusta" puestos={rankings.meGusta} />
+      <Ganador metrica="comentarios" puestos={rankings.comentarios} />
+      <Ganador metrica="alcance" puestos={rankings.alcance} />
+    </div>
+  );
+}
+
+function ListaPosts({ titulo, posts }: { titulo: string; posts: Destacada[] }) {
+  return (
+    <section className="tv-columna tv-tarjeta">
+      <h3>{titulo}</h3>
+      {posts.length === 0 && <div className="tv-ganador-texto">Sin publicaciones cargadas esta semana.</div>}
+      {posts.map((p, i) => (
+        <div key={`${p.cuenta.id}-${i}`} className="tv-post">
+          <span className="tv-post-n">{i + 1}</span>
+          <div>
+            <div className="tv-post-titulo">{p.titulo}</div>
+            <div className="tv-post-cuenta">
+              {p.cuenta.nombre} · {Number(p.fecha.slice(8, 10))}/{Number(p.fecha.slice(5, 7))}
+            </div>
+          </div>
+          <div className="tv-post-cifra">
+            {compacto(p.visualizaciones)}
+            <small>visualizaciones</small>
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function DiapoMasVisto({ t }: { t: Tablero }) {
+  return (
+    <div className="tv-mas-visto">
+      <ListaPosts titulo="En las cuentas de DLT" posts={t.destacadas} />
+      <ListaPosts titulo="En las cuentas de los rostros" posts={t.destacadasRostros} />
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* La pantalla                                                         */
+/* ------------------------------------------------------------------ */
+
+interface Diapo {
+  id: string;
+  pestana: string;
+  titulo: string;
+  bajada: string;
+}
+
+const RECARGA_MS = 10 * 60 * 1000;
+
+export function PantallaTV({
+  tablero: t,
+  segundos = 20,
+  fija = null,
+  demo = false,
+  navegacion,
+}: {
+  tablero: Tablero;
+  /** Semanas a las que se puede ir desde esta. */
+  navegacion: NavegacionSemanas;
+  /** Cuánto dura cada diapositiva en pantalla. */
+  segundos?: number;
+  /** Para dejar una sola diapositiva fija (?d=2). */
+  fija?: number | null;
+  demo?: boolean;
+}) {
+  const router = useRouter();
+  const semana = semanaCorta(t.semana.desde, t.semana.hasta);
+
+  const diapos: Diapo[] = [
+    { id: "dlt", pestana: "DLT", titulo: "La semana de DLT", bajada: "Todas las cuentas de DLT, contra una semana normal" },
+    { id: "ranking", pestana: "Ranking", titulo: "Ranking de rostros", bajada: "Visualizaciones de la semana · flecha: puestos ganados o perdidos" },
+    { id: "ganadores", pestana: "Ganadores", titulo: "Los ganadores de la semana", bajada: "Rostros, métrica por métrica" },
+    { id: "top", pestana: "Lo más visto", titulo: "Lo más visto de la semana", bajada: "Las publicaciones con más visualizaciones" },
+  ];
+
+  const [actual, setActual] = useState(fija ?? 0);
+  const [pausa, setPausa] = useState(false);
+  const [ahora, setAhora] = useState<Date | null>(null);
+
+  // Rotación.
+  useEffect(() => {
+    if (fija !== null || pausa) return;
+    const id = setTimeout(() => setActual((a) => (a + 1) % diapos.length), segundos * 1000);
+    return () => clearTimeout(id);
+  }, [actual, pausa, fija, segundos, diapos.length]);
+
+  // Datos frescos cada diez minutos: la tele queda prendida todo el día.
+  useEffect(() => {
+    const id = setInterval(() => router.refresh(), RECARGA_MS);
+    return () => clearInterval(id);
+  }, [router]);
+
+  // Reloj. Se pinta recién en el navegador para no chocar con el render del servidor.
+  useEffect(() => {
+    const tic = () => setAhora(new Date());
+    tic();
+    const id = setInterval(tic, 15_000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Cambiar de semana es cambiar ?semana= en la dirección: así un enlace
+  // compartido abre la misma semana, y el resto de los parámetros se respeta.
+  const irASemana = (lunes: string | null) => {
+    if (!lunes) return;
+    const url = new URL(window.location.href);
+    if (lunes === navegacion.ultima) url.searchParams.delete("semana");
+    else url.searchParams.set("semana", lunes);
+    router.push(`${url.pathname}${url.search}`, { scroll: false });
+  };
+
+  // Teclado, por si alguien lo maneja desde un notebook:
+  // ← → diapositivas · ↑ ↓ semanas · espacio pausa.
+  useEffect(() => {
+    const tecla = (e: KeyboardEvent) => {
+      if (e.key === "ArrowRight") setActual((a) => (a + 1) % diapos.length);
+      else if (e.key === "ArrowLeft") setActual((a) => (a - 1 + diapos.length) % diapos.length);
+      else if (e.key === "ArrowDown") irASemana(navegacion.anterior);
+      else if (e.key === "ArrowUp") irASemana(navegacion.siguiente);
+      else if (e.key === " ") setPausa((p) => !p);
+    };
+    window.addEventListener("keydown", tecla);
+    return () => window.removeEventListener("keydown", tecla);
+  });
+
+  const hora = ahora
+    ? new Intl.DateTimeFormat("es-CL", { timeZone: "America/Santiago", hour: "2-digit", minute: "2-digit", hour12: false }).format(ahora)
+    : "";
+  const fecha = ahora
+    ? new Intl.DateTimeFormat("es-CL", { timeZone: "America/Santiago", weekday: "long", day: "numeric", month: "long" }).format(ahora)
+    : "";
+
+  return (
+    <div className={`tv${pausa ? " tv-pausa" : ""}`} style={{ "--duracion": `${segundos}s` } as CSSProperties}>
+      <header className="tv-barra">
+        <div className="tv-marca">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo-dlt-blanco.png" alt="DLT Sports" />
+          <div className="tv-marca-texto">
+            <span className="tv-marca-titulo">El tablero de DLT</span>
+            <div className="tv-semana-nav">
+              <button
+                type="button"
+                className="tv-semana-boton"
+                onClick={() => irASemana(navegacion.anterior)}
+                aria-label="Semana anterior"
+              >
+                ‹
+              </button>
+              <span className="tv-marca-semana">
+                Semana del {semana}
+                {navegacion.enCurso && <em className="tv-semana-aviso"> · en curso, todavía incompleta</em>}
+              </span>
+              <button
+                type="button"
+                className="tv-semana-boton"
+                onClick={() => irASemana(navegacion.siguiente)}
+                disabled={navegacion.siguiente === null}
+                aria-label="Semana siguiente"
+              >
+                ›
+              </button>
+              {!navegacion.esLaUltima && (
+                <button type="button" className="tv-semana-volver" onClick={() => irASemana(navegacion.ultima)}>
+                  Volver a la última
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <nav className="tv-pestanas" aria-label="Diapositivas">
+          {diapos.map((d, i) => (
+            <button
+              key={d.id}
+              type="button"
+              className="tv-pestana"
+              aria-current={i === actual}
+              onClick={() => setActual(i)}
+            >
+              {d.pestana}
+              {/* La key reinicia la barra de avance cada vez que vuelve a tocarle. */}
+              <span key={i === actual ? `on-${actual}` : "off"} className="tv-pestana-avance" aria-hidden />
+            </button>
+          ))}
+        </nav>
+
+        <div className="tv-reloj">
+          <div className="tv-hora">{hora}</div>
+          <div className="tv-fecha">{fecha}</div>
+        </div>
+      </header>
+
+      <main className="tv-escenario">
+        {diapos.map((d, i) => {
+          const activa = i === actual;
+          return (
+            <section key={d.id} className="tv-diapo" data-activa={activa} aria-hidden={!activa}>
+              <div className="tv-encabezado">
+                <h2 className="tv-titulo">{d.titulo}</h2>
+                <span className="tv-bajada">{d.bajada}</span>
+              </div>
+              {d.id === "dlt" && <DiapoDLT t={t} activa={activa} />}
+              {d.id === "ranking" && <DiapoRanking t={t} activa={activa} />}
+              {d.id === "ganadores" && <DiapoGanadores t={t} />}
+              {d.id === "top" && <DiapoMasVisto t={t} />}
+            </section>
+          );
+        })}
+      </main>
+
+      <footer className="tv-pie">
+        <span>
+          {demo ? <span className="tv-demo">Datos de ejemplo · </span> : null}
+          «Semana normal»: el promedio de las {t.semanas.length - 1} semanas anteriores en que cada cuenta publicó.
+        </span>
+        <span>
+          {t.ultimaCarga
+            ? `Datos cargados hasta el ${Number(t.ultimaCarga.slice(8, 10))}/${Number(t.ultimaCarga.slice(5, 7))}`
+            : "Sin datos cargados en este período"}
+          {pausa ? " · En pausa" : ""}
+        </span>
+      </footer>
+    </div>
+  );
+}
+

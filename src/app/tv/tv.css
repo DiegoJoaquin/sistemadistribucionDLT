@@ -1,0 +1,913 @@
+/*
+ * La pantalla de la oficina.
+ *
+ * Se lee desde el otro lado de la sala, en una tele de 16:9. Todo se mide en
+ * `em` contra un tamaño base que sale del viewport (1 em ≈ 1 % del ancho), así
+ * que se ve igual en una tele de 43" a 1080p que en una de 65" a 4K, y nunca
+ * aparece una barra de scroll.
+ *
+ * Fondo: el azul de marca de DLT (#001326). Un solo acento frío para los datos
+ * de DLT, oro/plata/bronce solo para el podio, verde y coral solo para "sobre /
+ * bajo lo normal" y siempre con flecha: el color nunca va solo.
+ */
+
+.tv {
+  --azul-dlt: #001326;
+  --azul-2: #04203b;
+  --acento: #3cc8e6;
+  --acento-suave: rgba(60, 200, 230, 0.16);
+  --tinta: #ffffff;
+  --tinta-2: rgba(255, 255, 255, 0.66);
+  --tinta-3: rgba(255, 255, 255, 0.42);
+  --filete: rgba(255, 255, 255, 0.09);
+  --vidrio: rgba(255, 255, 255, 0.045);
+  --vidrio-2: rgba(255, 255, 255, 0.075);
+  --sube: #3ddc97;
+  --sube-fondo: rgba(61, 220, 151, 0.14);
+  --baja: #ff7a8a;
+  --baja-fondo: rgba(255, 122, 138, 0.14);
+  --oro: #f4c95d;
+  --plata: #c8d3de;
+  --bronce: #dc9a68;
+
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  color: var(--tinta);
+  background:
+    radial-gradient(120% 80% at 15% -10%, #0b3157 0%, transparent 55%),
+    radial-gradient(90% 70% at 110% 110%, #062a4a 0%, transparent 60%),
+    var(--azul-dlt);
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  /* 1 em = 1 % del ancho, sin pasarse del alto en pantallas más cuadradas. */
+  font-size: min(1vw, 1.7778vh);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  -webkit-font-smoothing: antialiased;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  cursor: none;
+}
+
+.tv:hover {
+  cursor: default;
+}
+
+/* ---------------------------------------------------------------- */
+/* Barra superior                                                   */
+/* ---------------------------------------------------------------- */
+
+.tv-barra {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2em;
+  padding: 1.6em 2.6em 0;
+}
+
+.tv-marca {
+  display: flex;
+  align-items: center;
+  gap: 1.1em;
+}
+
+.tv-marca img {
+  width: 3.2em;
+  height: auto;
+}
+
+.tv-marca-texto {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15em;
+}
+
+.tv-marca-titulo {
+  font-size: 1.35em;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+
+.tv-marca-semana {
+  font-size: 0.95em;
+  color: var(--tinta-2);
+}
+
+/* Cambiar de semana: discreto para quien mira de lejos, a mano para quien la maneja. */
+.tv-semana-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+
+.tv-semana-boton,
+.tv-semana-volver {
+  font: inherit;
+  color: var(--tinta-2);
+  background: var(--vidrio);
+  border: 1px solid var(--filete);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease, transform 100ms ease;
+}
+
+.tv-semana-boton {
+  display: grid;
+  place-items: center;
+  width: 1.7em;
+  height: 1.7em;
+  padding: 0 0 0.12em;
+  font-size: 1em;
+  line-height: 1;
+}
+
+.tv-semana-volver {
+  padding: 0.25em 0.8em;
+  font-size: 0.8em;
+  font-weight: 600;
+  color: var(--acento);
+}
+
+.tv-semana-boton:hover:not(:disabled),
+.tv-semana-volver:hover {
+  background: var(--vidrio-2);
+  color: var(--tinta);
+}
+
+.tv-semana-boton:active:not(:disabled),
+.tv-semana-volver:active {
+  transform: scale(0.94);
+}
+
+.tv-semana-boton:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.tv-semana-aviso {
+  font-style: normal;
+  color: var(--oro);
+}
+
+.tv-pestanas {
+  display: flex;
+  gap: 0.6em;
+}
+
+.tv-pestana {
+  position: relative;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  padding: 0.55em 1.15em;
+  font: inherit;
+  font-size: 0.85em;
+  font-weight: 550;
+  color: var(--tinta-3);
+  background: var(--vidrio);
+  transition: color 300ms ease, background-color 300ms ease;
+}
+
+.tv-pestana[aria-current="true"] {
+  color: var(--tinta);
+  background: var(--vidrio-2);
+}
+
+/* El avance de la diapositiva: se llena mientras está en pantalla. */
+.tv-pestana-avance {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 0.16em;
+  width: 100%;
+  background: var(--acento);
+  transform-origin: left;
+  transform: scaleX(0);
+}
+
+.tv-pestana[aria-current="true"] .tv-pestana-avance {
+  animation: tv-avance var(--duracion, 20s) linear forwards;
+}
+
+.tv-pausa .tv-pestana-avance {
+  animation-play-state: paused !important;
+}
+
+@keyframes tv-avance {
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.tv-reloj {
+  text-align: right;
+}
+
+.tv-hora {
+  font-size: 2em;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+
+.tv-fecha {
+  margin-top: 0.3em;
+  font-size: 0.85em;
+  color: var(--tinta-3);
+}
+
+/* ---------------------------------------------------------------- */
+/* Diapositivas                                                     */
+/* ---------------------------------------------------------------- */
+
+.tv-escenario {
+  position: relative;
+  min-height: 0;
+}
+
+.tv-diapo {
+  position: absolute;
+  inset: 0;
+  padding: 1.8em 2.6em 1.2em;
+  display: flex;
+  flex-direction: column;
+  gap: 1.4em;
+  opacity: 0;
+  transform: scale(0.985) translateY(0.4em);
+  transition:
+    opacity 700ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 900ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.tv-diapo[data-activa="true"] {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.tv-encabezado {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2em;
+}
+
+.tv-titulo {
+  margin: 0;
+  font-size: 3.1em;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1;
+}
+
+.tv-bajada {
+  font-size: 1.1em;
+  color: var(--tinta-2);
+}
+
+.tv-tarjeta {
+  background: var(--vidrio);
+  border: 1px solid var(--filete);
+  border-radius: 1.6em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.tv-rotulo {
+  font-size: 0.85em;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--tinta-3);
+}
+
+/* Variación contra lo normal: pastilla con flecha. */
+.tv-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  border-radius: 999px;
+  padding: 0.3em 0.75em;
+  font-weight: 650;
+  white-space: nowrap;
+  letter-spacing: -0.01em;
+  color: var(--tinta-2);
+  background: var(--vidrio-2);
+}
+
+.tv-delta[data-signo="sube"] {
+  color: var(--sube);
+  background: var(--sube-fondo);
+}
+
+.tv-delta[data-signo="baja"] {
+  color: var(--baja);
+  background: var(--baja-fondo);
+}
+
+.tv-delta svg {
+  width: 0.75em;
+  height: 0.75em;
+}
+
+/* ---------------------------------------------------------------- */
+/* 1. La semana de DLT                                              */
+/* ---------------------------------------------------------------- */
+
+.tv-dlt {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  grid-template-rows: 1fr auto;
+  gap: 1.4em;
+}
+
+.tv-heroe {
+  padding: 2.2em 2.4em;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1.2em;
+}
+
+.tv-heroe-cifra {
+  font-size: 9.5em;
+  font-weight: 700;
+  letter-spacing: -0.05em;
+  line-height: 0.9;
+  margin: 0.08em 0 0.12em;
+}
+
+.tv-heroe-pie {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  font-size: 1.35em;
+  color: var(--tinta-2);
+}
+
+.tv-heroe-pie .tv-delta {
+  font-size: 1.15em;
+}
+
+.tv-semanas {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.6em;
+  height: 10em;
+}
+
+.tv-semana-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5em;
+  height: 100%;
+}
+
+/* La caja tiene alto definido; la barra se posiciona contra ella. */
+.tv-semana-caja {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+
+.tv-semana-barra {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: 0.45em 0.45em 0.2em 0.2em;
+  background: rgba(255, 255, 255, 0.14);
+  transform-origin: bottom;
+  transition: transform 1100ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tv-semana-valor {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.95em;
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--acento);
+}
+
+.tv-semana-col[data-actual="true"] .tv-semana-barra {
+  background: var(--acento);
+}
+
+.tv-semana-etq {
+  font-size: 0.8em;
+  color: var(--tinta-3);
+  white-space: nowrap;
+}
+
+.tv-semana-col[data-actual="true"] .tv-semana-etq {
+  color: var(--tinta);
+  font-weight: 600;
+}
+
+.tv-metricas {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.4em;
+}
+
+.tv-metrica {
+  padding: 1.5em 1.7em;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.7em;
+}
+
+.tv-metrica-cifra {
+  font-size: 3.6em;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+
+.tv-metrica .tv-delta {
+  align-self: flex-start;
+  font-size: 1em;
+}
+
+.tv-cuentas {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 1.4em;
+}
+
+.tv-cuenta {
+  padding: 1.2em 1.5em;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: end;
+  gap: 0.3em 1em;
+}
+
+.tv-cuenta-nombre {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+  font-size: 1.05em;
+  font-weight: 600;
+  color: var(--tinta-2);
+}
+
+.tv-cuenta-cifra {
+  font-size: 2.3em;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.05;
+}
+
+.tv-cuenta-sub {
+  grid-column: 1 / -1;
+  font-size: 0.9em;
+  color: var(--tinta-3);
+}
+
+/* Ícono de la red al lado de un nombre. */
+.tv-red {
+  display: inline-grid;
+  place-items: center;
+  width: 1.5em;
+  height: 1.5em;
+  border-radius: 0.45em;
+  font-size: 0.8em;
+  font-weight: 700;
+  color: var(--azul-dlt);
+  background: var(--tinta-2);
+  flex: none;
+}
+
+/* ---------------------------------------------------------------- */
+/* 2. Ranking de rostros                                            */
+/* ---------------------------------------------------------------- */
+
+.tv-ranking {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  gap: 1.4em;
+}
+
+.tv-podio {
+  display: grid;
+  grid-template-columns: 1fr 1.12fr 1fr;
+  align-items: end;
+  gap: 1.1em;
+  padding: 0 0.2em;
+}
+
+.tv-podio-lugar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.9em;
+}
+
+.tv-avatar {
+  display: grid;
+  place-items: center;
+  width: 6.2em;
+  height: 6.2em;
+  border-radius: 50%;
+  font-size: 1em;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  background: var(--vidrio-2);
+  border: 0.22em solid var(--medalla, var(--filete));
+  box-shadow: 0 0 3em -0.6em var(--medalla, transparent);
+}
+
+.tv-avatar span {
+  font-size: 2.2em;
+}
+
+.tv-avatar {
+  overflow: hidden;
+}
+
+.tv-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tv-avatar[data-chico="true"] {
+  width: 2.6em;
+  height: 2.6em;
+  border-width: 0.12em;
+  box-shadow: none;
+}
+
+.tv-avatar[data-chico="true"] span {
+  font-size: 0.95em;
+}
+
+.tv-ganador-quien {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+}
+
+.tv-ganador-quien .tv-avatar[data-chico="true"] {
+  width: 3.4em;
+  height: 3.4em;
+}
+
+.tv-podio-lugar[data-puesto="1"] .tv-avatar {
+  width: 7.6em;
+  height: 7.6em;
+}
+
+.tv-podio-nombre {
+  font-size: 1.45em;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.tv-podio-cifra {
+  font-size: 2.4em;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+
+.tv-podio-pedestal {
+  width: 100%;
+  display: grid;
+  place-items: center;
+  border-radius: 1.2em 1.2em 0.4em 0.4em;
+  background: linear-gradient(180deg, var(--vidrio-2), transparent);
+  border: 1px solid var(--filete);
+  border-bottom: 0;
+  font-size: 3.2em;
+  font-weight: 800;
+  color: var(--medalla);
+  transform-origin: bottom;
+  transition: transform 1000ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tv-podio-lugar[data-puesto="1"] { --medalla: var(--oro); }
+.tv-podio-lugar[data-puesto="2"] { --medalla: var(--plata); }
+.tv-podio-lugar[data-puesto="3"] { --medalla: var(--bronce); }
+.tv-podio-lugar[data-puesto="1"] .tv-podio-pedestal { height: 4.2em; }
+.tv-podio-lugar[data-puesto="2"] .tv-podio-pedestal { height: 3em; }
+.tv-podio-lugar[data-puesto="3"] .tv-podio-pedestal { height: 2.2em; }
+
+.tv-lista {
+  padding: 1.1em 1.4em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.tv-fila {
+  display: grid;
+  grid-template-columns: 2.2em 1.6em 2.6em minmax(0, 1fr) 6.2em 6.4em;
+  align-items: center;
+  gap: 0.9em;
+  padding: 0.75em 0.3em;
+  border-bottom: 1px solid var(--filete);
+  font-size: 1.15em;
+}
+
+.tv-fila:last-child {
+  border-bottom: 0;
+}
+
+.tv-fila-puesto {
+  font-size: 1.25em;
+  font-weight: 700;
+  color: var(--tinta-3);
+  text-align: right;
+}
+
+.tv-fila[data-podio="true"] .tv-fila-puesto {
+  color: var(--tinta);
+}
+
+.tv-mov {
+  display: grid;
+  place-items: center;
+  font-size: 0.8em;
+  font-weight: 700;
+}
+
+.tv-mov[data-signo="sube"] { color: var(--sube); }
+.tv-mov[data-signo="baja"] { color: var(--baja); }
+.tv-mov[data-signo="igual"] { color: var(--tinta-3); }
+
+.tv-fila-nombre {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35em;
+  min-width: 0;
+}
+
+.tv-fila-nombre strong {
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tv-fila-barra {
+  height: 0.35em;
+  border-radius: 999px;
+  background: var(--acento);
+  transform-origin: left;
+  transition: transform 1100ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tv-fila-cifra {
+  text-align: right;
+  font-weight: 700;
+  font-size: 1.15em;
+  letter-spacing: -0.02em;
+}
+
+.tv-fila .tv-delta {
+  justify-self: end;
+  font-size: 0.8em;
+}
+
+/* ---------------------------------------------------------------- */
+/* 3. Ganadores por métrica                                         */
+/* ---------------------------------------------------------------- */
+
+.tv-ganadores {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: 1fr 1fr;
+  gap: 1.4em;
+}
+
+.tv-ganador {
+  padding: 1.7em 1.9em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8em;
+  min-width: 0;
+}
+
+.tv-ganador[data-especial="true"] {
+  grid-row: span 2;
+  background:
+    radial-gradient(120% 70% at 50% 0%, rgba(244, 201, 93, 0.16), transparent 65%),
+    var(--vidrio);
+  border-color: rgba(244, 201, 93, 0.28);
+  justify-content: center;
+  text-align: center;
+  align-items: center;
+}
+
+.tv-ganador-nombre {
+  font-size: 2.3em;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+}
+
+.tv-ganador[data-especial="true"] .tv-ganador-nombre {
+  font-size: 3.4em;
+}
+
+.tv-ganador-cifra {
+  font-size: 1.7em;
+  font-weight: 650;
+  color: var(--acento);
+  letter-spacing: -0.02em;
+}
+
+.tv-ganador[data-especial="true"] .tv-ganador-cifra {
+  font-size: 5em;
+  font-weight: 750;
+  color: var(--oro);
+  letter-spacing: -0.045em;
+  line-height: 1;
+}
+
+.tv-ganador-resto {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45em;
+  font-size: 1em;
+  color: var(--tinta-2);
+}
+
+.tv-ganador-resto div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1em;
+}
+
+.tv-ganador-resto span:first-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tv-ganador-texto {
+  font-size: 1.2em;
+  color: var(--tinta-2);
+  max-width: 22em;
+  line-height: 1.35;
+}
+
+/* ---------------------------------------------------------------- */
+/* 4. Lo más visto                                                  */
+/* ---------------------------------------------------------------- */
+
+.tv-mas-visto {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.4em;
+}
+
+.tv-columna {
+  padding: 1.5em 1.7em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+  min-height: 0;
+}
+
+.tv-columna h3 {
+  margin: 0 0 0.6em;
+  font-size: 1.5em;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.tv-post {
+  display: grid;
+  grid-template-columns: 2em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1.1em;
+  padding: 0.95em 0;
+  border-top: 1px solid var(--filete);
+}
+
+.tv-post-n {
+  font-size: 2em;
+  font-weight: 750;
+  letter-spacing: -0.04em;
+  color: var(--tinta-3);
+}
+
+.tv-post:first-of-type .tv-post-n {
+  color: var(--acento);
+}
+
+.tv-post-titulo {
+  font-size: 1.2em;
+  font-weight: 600;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tv-post-cuenta {
+  margin-top: 0.3em;
+  font-size: 0.9em;
+  color: var(--tinta-3);
+}
+
+.tv-post-cifra {
+  text-align: right;
+  font-size: 1.6em;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.tv-post-cifra small {
+  display: block;
+  font-size: 0.5em;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--tinta-3);
+}
+
+/* ---------------------------------------------------------------- */
+/* Pie y estados                                                    */
+/* ---------------------------------------------------------------- */
+
+.tv-pie {
+  display: flex;
+  justify-content: space-between;
+  gap: 2em;
+  padding: 0 2.6em 1.3em;
+  font-size: 0.8em;
+  color: var(--tinta-3);
+}
+
+.tv-demo {
+  color: var(--oro);
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.tv-vacio {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 3em;
+}
+
+.tv-vacio p {
+  max-width: 32em;
+  font-size: 1.5em;
+  line-height: 1.45;
+  color: var(--tinta-2);
+}
+
+/* ---------------------------------------------------------------- */
+/* Accesibilidad                                                    */
+/* ---------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .tv-diapo {
+    transform: none !important;
+    transition: opacity 300ms ease;
+  }
+  .tv-semana-barra,
+  .tv-fila-barra,
+  .tv-podio-pedestal {
+    transition: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .tv {
+    --tinta-2: rgba(255, 255, 255, 0.85);
+    --tinta-3: rgba(255, 255, 255, 0.7);
+    --filete: rgba(255, 255, 255, 0.3);
+  }
+}

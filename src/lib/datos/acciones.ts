@@ -115,6 +115,8 @@ function revalidarVistasDeRegistros(): void {
   revalidatePath("/reporte/diario");
   // Lo que se importa entra al conteo de marcas en el momento.
   revalidatePath("/marcas");
+  // Y a la pantalla de la tele.
+  revalidatePath("/tv");
 }
 
 /**

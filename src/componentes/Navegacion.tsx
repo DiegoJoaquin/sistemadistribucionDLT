@@ -19,6 +19,7 @@ const ENLACES = [
   { href: "/cuentas", texto: "Cuentas" },
   { href: "/clientes", texto: "Clientes" },
   { href: "/marcas", texto: "Global de marcas" },
+  { href: "/tv", texto: "Pantalla TV" },
 ] as const;
 
 export function Navegacion() {

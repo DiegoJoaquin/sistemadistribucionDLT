@@ -40,7 +40,9 @@ export async function proxy(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const ruta = request.nextUrl.pathname;
-  const esPublica = ruta.startsWith("/login") || ruta.startsWith("/auth");
+  // La demo de la pantalla de TV trae datos inventados y solo existe en desarrollo.
+  const esDemoLocal = process.env.NODE_ENV !== "production" && ruta === "/tv/demo";
+  const esPublica = ruta.startsWith("/login") || ruta.startsWith("/auth") || esDemoLocal;
 
   if (!user && !esPublica) {
     const url = request.nextUrl.clone();
